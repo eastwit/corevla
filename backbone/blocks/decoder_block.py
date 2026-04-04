@@ -12,11 +12,9 @@ class PrefixSuffixDecoderBlock(nn.Module):
         num_kv_heads=2,
         ffn_hidden=2048,
         is_need_pe = False,
-        mask=None
     ):
         super().__init__()
         self.d_model = d_model
-        self.mask = mask
         self.ln1_prefix = nn.LayerNorm(d_model)
         self.ln2_prefix = nn.LayerNorm(d_model)
         self.ffn_prefix = MLPLayer(d_model, ffn_hidden)
@@ -28,7 +26,7 @@ class PrefixSuffixDecoderBlock(nn.Module):
         self.ll_prefix = nn.Linear(d_model, d_model)
         self.ll_suffix = nn.Linear(d_model, d_model)
         self.attn = GQAAttention(d_model=d_model, num_heads=num_heads, num_kv_heads=num_kv_heads,is_need_pe=is_need_pe)
-    def forward(self, x):
+    def forward(self, x,mask = None):
         """ 输入 x: [[B, prefix_len, d_model], 
         [B, suffix_len, d_model]] """
         prefix, suffix = x
@@ -46,7 +44,7 @@ class PrefixSuffixDecoderBlock(nn.Module):
         V = torch.cat([prefix_V, suffix_V], dim=2)
 
         # 注意力
-        attn_output = self.attn.get_attention_output(Q, K, V, mask=self.mask)
+        attn_output = self.attn.get_attention_output(Q, K, V, mask)
         prefix_attn, suffix_attn = self.attn.split_attention_output(attn_output, prefix.size(1), suffix.size(1))
         prefix_attn = prefix_attn.transpose(1, 2).flatten(2)
         suffix_attn = suffix_attn.transpose(1, 2).flatten(2)

@@ -31,9 +31,13 @@ corevla/
 │   ├── obs_embedding.py
 │   ├── pose_embedding.py
 │   └── time_embedding.py         # 时间/动作嵌入
-└── model/
-    ├── corevla.py                # 兼容使用
-    ├── flowmatching.py           # 其它任务模块
+├── model/
+│   ├── corevla.py                # 兼容使用
+│   ├── flowmatching.py           # 其它任务模块
+├── README.md
+├── requirements.txt
+└── img/
+    └── qwen.jpg
 ```
 
 ---

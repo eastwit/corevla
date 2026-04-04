@@ -52,6 +52,7 @@ class CoreVLA(nn.Module):
                 num_heads=num_heads,
                 num_kv_heads=num_kv_heads,
                 ffn_hidden=ffn_hidden,
+                is_need_pe=True if _ == 0 else False,  # 仅第一层需要位置编码
             ) for _ in range(n_layers)
         ])
 
@@ -82,12 +83,21 @@ class CoreVLA(nn.Module):
         action_time_emb = self.time_embedding(action_emb, timestep)  # 时间融合
 
         # 3. Prefix / Suffix
-        prefix = torch.cat([text_emb, img1_emb], dim=1)
-        suffix = torch.cat([img2_emb, pose_emb, action_time_emb], dim=1)
+        prefix = torch.cat([text_emb, img1_emb, img2_emb], dim=1)
+        suffix = torch.cat([pose_emb, action_time_emb], dim=1)
+
+        prefix_len = prefix.size(1)
+        pose_len = pose_emb.size(1)    # 1
+        action_len = action_time_emb.size(1) # 50
+
+        # 生成掩码
+        mask = self._get_mask(
+            prefix_len, pose_len, action_len, prefix.device
+        )
 
         # 4. 解码器层
         for layer in self.decoder_layers:
-            prefix, suffix = layer((prefix, suffix))
+            prefix, suffix = layer((prefix, suffix), mask=mask)
 
         # 输出
         prefix = self.final_norm_prefix(prefix)
@@ -98,6 +108,22 @@ class CoreVLA(nn.Module):
         action_out = suffix_out[:, -self.n_action_steps:, :]  # 从后缀中提取动作相关输出
         action_out = self.action_linear(action_out)  # 映射回动作空间 [B,50,512] → [B,50,7]
         return merged_out, prefix_out, suffix_out, action_out
+    def _get_mask(self, prefix_len, pose_len, action_len, device):
+        """
+        掩码：仅动作做因果，其余全可见
+        不同类别之间可以互相注意
+        """
+        total_len = prefix_len + pose_len + action_len
+        mask = torch.ones((total_len, total_len), device=device)  # 默认全可见
+        action_start = prefix_len + pose_len
+
+        # 只给动作部分加因果掩码
+        for i in range(action_start, total_len):
+            mask[i, i+1:] = 0
+
+        # 变成多头格式
+        mask = mask.unsqueeze(0).unsqueeze(0)  # [1,1,seq,seq]
+        return mask
 
 
 if __name__ == "__main__":
@@ -111,15 +137,16 @@ if __name__ == "__main__":
     image2 = torch.randn(B, 3, 224, 224)
     pose = torch.randn(B, 7)
 
-    # ✅ 关键：噪声动作块维度
+    # 关键：噪声动作块维度
     action_chunk = torch.randn(B, n_action_steps, action_dim)  # [2,50,7]
     timestep = torch.rand(B)                                   # [B]
 
     model = CoreVLA(d_model=512, action_dim=7, n_action_steps=50)
-    merged_out, prefix_out, suffix_out = model(
+    merged_out, prefix_out, suffix_out,action_out = model(
         text_inputs, image1, image2, pose, action_chunk, timestep
     )
 
     print("merged_out shape:", merged_out.shape)
     print("prefix_out shape:", prefix_out.shape)
     print("suffix_out shape:", suffix_out.shape)
+    print("action_out shape:", action_out.shape)  # [B,50,7]
